@@ -1,5 +1,7 @@
 // בונות קן: החיבור בין האפליקציה לגיליון "סידור הבית".
 // מדביקים את כל הקובץ הזה בגיליון: תוספים ← Apps Script, ואז פריסה ← פריסה חדשה ← אפליקציית אינטרנט.
+// הקוד הסודי נשמר רק ב-Apps Script עצמו: כותבים אותו במקום המילה SECRET למטה. לא לשמור אותו כאן ב-GitHub.
+const KEY = 'SECRET';
 
 const LIST = 'רשימה';
 const ROOMS = 'חדרים';
@@ -7,8 +9,13 @@ const KIND = { task: 'משימה', buy: 'לקנות' };
 const PR = { 1: 'דחוף', 2: 'בקרוב', 3: 'מתישהו' };
 const PR_NUM = { 'דחוף': 1, 'בקרוב': 2, 'מתישהו': 3 };
 
-function doGet() {
+function doGet(e) {
+  if (!ok(e && e.parameter && e.parameter.key)) return json({ error: 'key' });
   return json(readAll());
+}
+
+function ok(k) {
+  return KEY !== 'SECRET' && String(k || '') === KEY;
 }
 
 function doPost(e) {
@@ -16,6 +23,7 @@ function doPost(e) {
   lock.waitLock(15000);
   try {
     const b = JSON.parse(e.postData.contents || '{}');
+    if (!ok(b.key)) return json({ error: 'key' });
     const ss = SpreadsheetApp.getActive();
     const sh = ss.getSheetByName(LIST);
     if (b.action === 'add') {

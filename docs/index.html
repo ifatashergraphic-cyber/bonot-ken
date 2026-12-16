@@ -107,6 +107,9 @@ dialog .row{display:flex;gap:8px}
 .toast.on{display:flex}
 .toast button{border:0;background:transparent;color:#A6DDFB;font-weight:600;min-height:40px}
 .setup{padding:22px;margin-top:18px}
+.keyrow{display:flex;gap:8px;margin-top:12px}
+input[type=password]{min-height:48px;border:1px solid var(--line);border-radius:14px;padding:0 16px;background:var(--field);flex:1;font-size:16px}
+body.locked main,body.locked .stats,body.locked .rooms{display:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -123,8 +126,14 @@ dialog .row{display:flex;gap:8px}
 
 <div class="wrap" id="setupBox" hidden><div class="card setup">
   <h2 style="font-size:22px">עוד רגע מוכנים</h2>
-  <p class="sub">האפליקציה עדיין לא מחוברת לגיליון. אחרי שתפרסי את הקוד ב-Apps Script היא תתחבר.</p>
+  <p class="sub">האפליקציה עדיין לא מחוברת לגיליון.</p>
 </div></div>
+
+<div class="wrap" id="keyBox" hidden><form class="card setup" id="keyForm">
+  <h2 style="font-size:22px">הקוד שלנו</h2>
+  <p class="sub" id="keyMsg">מקלידים פעם אחת, והטלפון זוכר.</p>
+  <div class="keyrow"><input type="password" id="keyIn" autocomplete="current-password" aria-label="הקוד" placeholder="הקוד"><button class="go" type="submit">כניסה</button></div>
+</form></div>
 
 <main><div class="wrap">
   <section class="card panel" id="roomPanel" aria-labelledby="roomTitle">
@@ -169,8 +178,8 @@ const COLORS = [["#E3EEFF","#2F6FD6"],["#FFE4EC","#C2336A"],["#DDF6EE","#16805F"
 const PR = {0:'עדיפות',1:'דחוף',2:'בקרוב',3:'מתישהו'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S = {items:[], rooms:[]}, cur = 'all', kind = 'task', pending = 0, lastDel = null, toastT = 0, online = true;
-try { const c = JSON.parse(localStorage.getItem('ken.cache') || 'null'); if (c && c.items) S = c; cur = localStorage.getItem('ken.room') || 'all'; } catch (e) {}
+let KEY = '', S = {items:[], rooms:[]}, cur = 'all', kind = 'task', pending = 0, lastDel = null, toastT = 0, online = true;
+try { KEY = localStorage.getItem('ken.key') || ''; const c = KEY && JSON.parse(localStorage.getItem('ken.cache') || 'null'); if (c && c.items) S = c; cur = localStorage.getItem('ken.room') || 'all'; } catch (e) {}
 
 const col = name => { const i = S.rooms.indexOf(name); return COLORS[(i < 0 ? 0 : i) % COLORS.length]; };
 const vars = name => { const [b, i] = col(name); return `--rb:${b};--ri:${i}`; };
@@ -204,6 +213,7 @@ function render() {
   const groups = S.rooms.map(r => ({r, its: ba.filter(i => i.room === r).sort(ord)})).filter(g => g.its.length);
   $('shop').innerHTML = groups.length ? groups.map(g => `<h3><span class="rt" style="${vars(g.r)}">${esc(g.r)}</span></h3><ul>${g.its.map(i => row(i)).join('')}</ul>`).join('') : `<p class="empty">כשתרשמנה מה חסר, זה יופיע כאן.</p>`;
   $('setupBox').hidden = !!API;
+  const locked = !!API && !KEY; document.body.classList.toggle('locked', locked); $('keyBox').hidden = !locked;
   $('saveNote').textContent = !API ? '' : !online ? 'אין חיבור כרגע. מה שתרשמי יישמר כשהחיבור יחזור.' : pending ? 'שומר…' : 'הכל שמור ומשותף.';
 }
 function row(i, showRoom) {
@@ -212,18 +222,20 @@ function row(i, showRoom) {
 }
 
 function save() { try { localStorage.setItem('ken.cache', JSON.stringify(S)); } catch (e) {} }
-function apply(data) { if (data && Array.isArray(data.items)) { S = {items: data.items, rooms: data.rooms || []}; save(); render(); } }
+function lock(msg) { KEY = ''; S = {items:[], rooms:[]}; try { localStorage.removeItem('ken.key'); localStorage.removeItem('ken.cache'); } catch (e) {} $('keyMsg').textContent = msg; render(); }
+function apply(data) { if (data && data.error === 'key') { lock('הקוד לא נכון. נסי שוב.'); return; } if (data && Array.isArray(data.items)) { S = {items: data.items, rooms: data.rooms || []}; save(); render(); } }
 let queue = Promise.resolve();
 function send(body) {
-  if (!API) return;
+  if (!API || !KEY) return;
+  body = {...body, key: KEY};
   pending++; render();
   queue = queue.then(() => fetch(API, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(body)})
     .then(r => r.json()).then(d => { online = true; pending--; if (!pending) apply(d); else render(); })
     .catch(() => { online = false; pending--; render(); }));
 }
 async function load() {
-  if (!API || pending) return;
-  try { const r = await fetch(API); const d = await r.json(); online = true; if (!pending) apply(d); }
+  if (!API || !KEY || pending) return;
+  try { const r = await fetch(API + '?key=' + encodeURIComponent(KEY)); const d = await r.json(); online = true; if (!pending) apply(d); }
   catch (e) { online = false; render(); }
 }
 const nid = () => 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -277,6 +289,10 @@ $('copyShop').onclick = async () => {
   try { await navigator.clipboard.writeText(txt); toast('רשימת הקניות הועתקה'); } catch (e) { toast('ההעתקה לא עבדה כאן'); }
 };
 
+$('keyForm').onsubmit = e => {
+  e.preventDefault(); const k = $('keyIn').value.trim(); if (!k) return;
+  KEY = k; try { localStorage.setItem('ken.key', k); } catch (_) {} $('keyIn').value = ''; render(); load();
+};
 render(); load();
 setInterval(() => { if (document.visibilityState === 'visible') load(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
